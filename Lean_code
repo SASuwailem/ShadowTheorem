@@ -1,0 +1,513 @@
+/-
+ShadowTheorem_v2.lean
+
+A small, Mathlib-free Lean 4 formalization of the core shadow theorems
+and the truth/falsehood application from "Limits to Classification Systems."
+
+** Scope note.
+
+This file formalizes the abstract shadow mechanism conditional on
+the stated boundary assumptions. It does not yet formalize the full
+philosophical distinction between member-level, set-level, and rule-level
+properties.
+
+In the paper, P is intended to be a transparent asymmetric property:
+a property that can lift from members to sets/descriptions/boundaries.
+Symmetric classifications such as even/odd are not intended instances,
+because evenness/oddness is not transparent at the set or boundary level.
+
+** The file treats classes as predicates U → Prop. It formalizes:
+
+* well-describable sets as content-plus-boundary objects;
+* Theorem 1: the internal complement image is exactly a shadow once its
+  boundary is inherited by complementation;
+* the P-status consequence: the inherited boundary makes the shadow differ
+  from pure content;
+* the misclassification lemma: the shadow is not extensionally equal to the
+  external complement;
+* Theorem 2: after removing the overlap from both sides, the shadow universe
+  is a proper subset of the original universe;
+* a corollary: internal universal classification cannot be simultaneously
+  correct, mutually exclusive, and exhaustive;
+* the truth/falsehood application as an instance of the same pattern.
+
+Notation correspondence with the paper:
+  Q            → the positive class, i.e. P-objects
+  Q'           → external complement, formalized as compl Q
+  Q'_m         → internal complement image, formalized as a Described object
+  Q'_c         → Q'_m.content
+  B_Q          → boundary of Q, formalized as BQ : U
+  B_{Q'}       → inherited boundary, formalized as F BQ : U
+  Q^h          → shadow Q'_c (F BQ)
+  Q-hat        → overlap Q ∩ Q^h
+  U^h          → revised shadow universe with overlap removed from both sides
+-/
+
+namespace ShadowTheorem
+
+universe u
+
+/-- A class of objects in `U`, represented as a predicate. -/
+def Cls (U : Type u) := U → Prop
+
+namespace Cls
+
+variable {U : Type u}
+
+/-- Subclass relation. -/
+def subset (A B : Cls U) : Prop :=
+  ∀ x, A x → B x
+
+/-- Extensional equality of classes. -/
+def pointwiseEqual (A B : Cls U) : Prop :=
+  ∀ x, A x ↔ B x
+
+/-- Union of classes. -/
+def union (A B : Cls U) : Cls U :=
+  fun x => A x ∨ B x
+
+/-- Intersection of classes. -/
+def inter (A B : Cls U) : Cls U :=
+  fun x => A x ∧ B x
+
+/-- Difference of classes. -/
+def diff (A B : Cls U) : Cls U :=
+  fun x => A x ∧ ¬ B x
+
+/-- Complement of a class inside the ambient type. -/
+def compl (A : Cls U) : Cls U :=
+  fun x => ¬ A x
+
+/-- Singleton class. -/
+def singleton (a : U) : Cls U :=
+  fun x => x = a
+
+/-- Universal class. -/
+def univ : Cls U :=
+  fun _ => True
+
+/-- Disjointness of classes. -/
+def disjoint (A B : Cls U) : Prop :=
+  ∀ x, ¬ (A x ∧ B x)
+
+/-- Nonemptiness of a class. -/
+def nonempty (A : Cls U) : Prop :=
+  ∃ x, A x
+
+end Cls
+
+open Cls
+
+variable {U : Type u}
+
+/-! ## Described Sets: Axiom 2(ii) -/
+
+/--
+A well-describable set per Axiom 2(ii): content plus a distinguished boundary.
+The field `content_free` records that the content component does not contain
+its own boundary.
+-/
+structure Described (U : Type u) where
+  content : Cls U
+  boundary : U
+  content_free : ¬ content boundary
+
+/-- The carrier of a described set: content plus boundary. -/
+def Described.carrier {U : Type u} (A : Described U) : Cls U :=
+  union A.content (singleton A.boundary)
+
+/-! ## Core Shadow Definitions -/
+
+/--
+The shadow of negative content `Content` with boundary object `b`.
+Conceptually: content plus inherited boundary.
+Corresponds to Q^h = Q'_c ∪ {B_{Q'}} in the paper.
+-/
+def shadow (Content : Cls U) (b : U) : Cls U :=
+  union Content (singleton b)
+
+/--
+The overlap between the positive class and the shadow side.
+Corresponds to Q-hat = Q ∩ Q^h.
+-/
+def overlap (Q Sh : Cls U) : Cls U :=
+  inter Q Sh
+
+/--
+The revised shadow universe: remove the overlap from both components.
+Corresponds to U^h = (Q^h \ Q-hat) ∪ (Q \ Q-hat).
+-/
+def shadowUniverseRevised (Q Sh : Cls U) : Cls U :=
+  union (diff Sh (overlap Q Sh)) (diff Q (overlap Q Sh))
+
+/-- Proper subset relation. -/
+def properSubset (A B : Cls U) : Prop :=
+  subset A B ∧ ∃ x, B x ∧ ¬ A x
+
+/-! ## Basic Shadow Properties -/
+
+/-- If all content objects are non-P while the boundary object has P, then the boundary is not content. -/
+theorem boundary_not_in_negative_content
+    (P Content : Cls U) (b : U)
+    (hContent_neg : ∀ x, Content x → ¬ P x)
+    (hbP : P b)
+    : ¬ Content b := by
+  intro hbContent
+  exact (hContent_neg b hbContent) hbP
+
+/-- The boundary object is always in its shadow by construction. -/
+theorem boundary_in_shadow
+    (Content : Cls U) (b : U)
+    : shadow Content b b := by
+  exact Or.inr rfl
+
+/-- Content is a subclass of its shadow. -/
+theorem content_subset_shadow
+    (Content : Cls U) (b : U)
+    : subset Content (shadow Content b) := by
+  intro x hx
+  exact Or.inl hx
+
+/--
+If the boundary has P and the content consists only of non-P objects,
+then the shadow is not extensionally equal to the content.
+-/
+theorem shadow_not_equal_content
+    (P Content : Cls U) (b : U)
+    (hContent_neg : ∀ x, Content x → ¬ P x)
+    (hbP : P b)
+    : ¬ pointwiseEqual (shadow Content b) Content := by
+  intro hEq
+  have hbShadow : shadow Content b b := boundary_in_shadow Content b
+  have hbContent : Content b := (hEq b).mp hbShadow
+  exact boundary_not_in_negative_content P Content b hContent_neg hbP hbContent
+
+/--
+The overlap between Q and its shadow is nonempty when the imported boundary
+belongs to Q.
+-/
+theorem positive_overlaps_shadow_at_boundary
+    (Q Content : Cls U) (b : U)
+    (hbQ : Q b)
+    : inter Q (shadow Content b) b := by
+  exact ⟨hbQ, boundary_in_shadow Content b⟩
+
+/-- Removing the overlap from both components makes them disjoint. -/
+theorem revised_components_disjoint
+    (Q Sh : Cls U)
+    : disjoint (diff Sh (overlap Q Sh)) (diff Q (overlap Q Sh)) := by
+  intro x hx
+  have hSh : Sh x := hx.left.left
+  have hQ : Q x := hx.right.left
+  have hOverlap : overlap Q Sh x := ⟨hQ, hSh⟩
+  exact hx.left.right hOverlap
+
+/-! ## Theorem 1: Internal Complement Image as Shadow -/
+
+/--
+Theorem 1, structural form.
+
+Once the boundary of the internal complement image is inherited from Q,
+namely Q'_m.boundary = F(B_Q), the carrier of Q'_m is exactly the shadow
+of its content with inherited boundary.
+-/
+
+theorem theorem1_internal_complement_is_shadow
+    (Qm' : Described U) (BQ : U) (F : U → U)
+    (hBoundary : Qm'.boundary = F BQ)
+    : pointwiseEqual Qm'.carrier (shadow Qm'.content (F BQ)) := by
+  intro x
+  unfold Described.carrier shadow Cls.union Cls.singleton
+  rw [hBoundary]
+
+/--
+P-status consequence of Theorem 1.
+
+If the complement content consists only of non-P objects, B_Q has P, and F
+preserves P at the rule level, then the inherited boundary makes the shadow
+nontrivial: it is not equal to the content alone.
+-/
+theorem inherited_boundary_makes_shadow_nontrivial
+    (P Content : Cls U) (BQ : U) (F : U → U)
+    (hContent_neg : ∀ x, Content x → ¬ P x)
+    (hBQ_P : P BQ)
+    (hF_preserves_P : ∀ x, P x → P (F x))
+    : ¬ pointwiseEqual (shadow Content (F BQ)) Content := by
+  exact shadow_not_equal_content P Content (F BQ)
+    hContent_neg (hF_preserves_P BQ hBQ_P)
+
+/-! ## Lemma: The Shadow is not the External Complement -/
+
+/--
+No internal shadow description of the complement is extensionally correct.
+
+If Q is exactly the class of P-objects, B_Q has P, and F preserves P at the
+rule level, then the inherited boundary F(B_Q) has P and therefore belongs to
+Q. But F(B_Q) is also included in the shadow. Hence the shadow cannot be
+extensionally equal to the external complement compl Q.
+-/
+theorem no_internal_description_of_complement
+    (P Q Content : Cls U) (BQ : U) (F : U → U)
+    (hQ : ∀ x, Q x ↔ P x)
+    (hBQ_P : P BQ)
+    (hF_preserves_P : ∀ x, P x → P (F x))
+    : ¬ pointwiseEqual (shadow Content (F BQ)) (compl Q) := by
+  intro hEq
+  have hBoundaryInShadow : shadow Content (F BQ) (F BQ) :=
+    boundary_in_shadow Content (F BQ)
+  have hBoundaryInComp : compl Q (F BQ) :=
+    (hEq (F BQ)).mp hBoundaryInShadow
+  have hBoundaryP : P (F BQ) :=
+    hF_preserves_P BQ hBQ_P
+  have hBoundaryQ : Q (F BQ) :=
+    (hQ (F BQ)).mpr hBoundaryP
+  exact hBoundaryInComp hBoundaryQ
+
+/-! ## Theorem 2: The Revised Shadow Universe is a Proper Subset -/
+
+/--
+The revised shadow universe is contained in the original external partition
+Q ∪ compl Q, assuming the shadow side is contained in Q ∪ compl Q.
+
+This helper theorem is intentionally general: in applications, the shadow side
+contains content from the complement plus an inherited boundary from Q, so it
+is a subclass of Q ∪ compl Q.
+-/
+theorem shadowUniverseRevised_subset_original_partition
+    (Q Sh : Cls U)
+    (hSh_sub_original : subset Sh (union Q (compl Q)))
+    : subset (shadowUniverseRevised Q Sh) (union Q (compl Q)) := by
+  intro x hx
+  cases hx with
+  | inl hShPart =>
+      exact hSh_sub_original x hShPart.left
+  | inr hQPart =>
+      exact Or.inl hQPart.left
+
+/--
+If an object lies in the overlap Q ∩ Sh, then it is not in the revised shadow
+universe, because the revised universe removes the overlap from both sides.
+-/
+theorem overlap_element_not_in_revised_shadowUniverse
+    (Q Sh : Cls U) (a : U)
+    (haOverlap : overlap Q Sh a)
+    : ¬ shadowUniverseRevised Q Sh a := by
+  intro hIn
+  cases hIn with
+  | inl hShPart =>
+      exact hShPart.right haOverlap
+  | inr hQPart =>
+      exact hQPart.right haOverlap
+
+/--
+Theorem 2, revised form.
+
+If the shadow side is contained in the original partition Q ∪ Q' and overlaps
+Q, then removing the overlap from both Q and the shadow side yields a proper
+subset of the original partition.
+-/
+theorem theorem2_revised_shadowUniverse_proper_subset
+    (Q Sh : Cls U) (a : U)
+    (hSh_sub_original : subset Sh (union Q (compl Q)))
+    (haOverlap : overlap Q Sh a)
+    : properSubset (shadowUniverseRevised Q Sh) (union Q (compl Q)) := by
+  constructor
+  · exact shadowUniverseRevised_subset_original_partition Q Sh hSh_sub_original
+  · exists a
+    constructor
+    · exact Or.inl haOverlap.left
+    · exact overlap_element_not_in_revised_shadowUniverse Q Sh a haOverlap
+
+/--
+Theorem 2 specialized to a shadow Content ∪ {b}.
+
+If the content lies in the external complement and the imported boundary b lies
+in Q, then the revised shadow universe is a proper subset of Q ∪ compl Q.
+The witness of strictness is the imported boundary b, which is removed from
+both components because it lies in the overlap.
+-/
+theorem theorem2_shadowUniverse_from_inherited_boundary
+    (Q Content : Cls U) (b : U)
+    (hContent_sub_comp : subset Content (compl Q))
+    (hbQ : Q b)
+    : properSubset
+        (shadowUniverseRevised Q (shadow Content b))
+        (union Q (compl Q)) := by
+  apply theorem2_revised_shadowUniverse_proper_subset
+  · intro x hx
+    cases hx with
+    | inl hContent => exact Or.inr (hContent_sub_comp x hContent)
+    | inr hEq =>
+        subst hEq
+        exact Or.inl hbQ
+  · exact positive_overlaps_shadow_at_boundary Q Content b hbQ
+
+/--
+The revised shadow universe is not exhaustive relative to the original external
+partition.
+-/
+theorem revised_shadowUniverse_not_exhaustive
+    (Q Content : Cls U) (b : U)
+    (hContent_sub_comp : subset Content (compl Q))
+    (hbQ : Q b)
+    : ¬ pointwiseEqual
+        (shadowUniverseRevised Q (shadow Content b))
+        (union Q (compl Q)) := by
+  intro hEq
+  have hProper : properSubset
+      (shadowUniverseRevised Q (shadow Content b))
+      (union Q (compl Q)) :=
+    theorem2_shadowUniverse_from_inherited_boundary Q Content b
+      hContent_sub_comp hbQ
+  rcases hProper with ⟨_, hMissing⟩
+  rcases hMissing with ⟨x, hxOriginal, hxNotShadow⟩
+  exact hxNotShadow ((hEq x).mpr hxOriginal)
+
+/-! ## Corollary: Internal Universal Classification Fails -/
+
+/--
+Corollary: internal universal classification fails.
+
+The shadow side overlaps the positive side at the inherited boundary. If the
+overlap is removed from both components to restore mutual exclusivity, the
+resulting revised shadow universe is a proper subset of the original partition.
+Thus an internal classifier of this shadow form cannot be simultaneously
+extensionally correct, mutually exclusive, and exhaustive.
+-/
+theorem internal_universal_classification_fails
+    (Q Content : Cls U) (b : U)
+    (hContent_sub_comp : subset Content (compl Q))
+    (hbQ : Q b)
+    : nonempty (inter Q (shadow Content b)) ∧
+      disjoint
+        (diff (shadow Content b) (overlap Q (shadow Content b)))
+        (diff Q (overlap Q (shadow Content b))) ∧
+      properSubset
+        (shadowUniverseRevised Q (shadow Content b))
+        (union Q (compl Q)) := by
+  constructor
+  · exists b
+    exact positive_overlaps_shadow_at_boundary Q Content b hbQ
+  · constructor
+    · exact revised_components_disjoint Q (shadow Content b)
+    · exact theorem2_shadowUniverse_from_inherited_boundary Q Content b
+        hContent_sub_comp hbQ
+
+/-! ## Truth/Falsehood Application -/
+
+namespace TruthApplication
+
+variable {Sentence : Type u}
+
+/--
+The shadow false side: false-content plus true boundary.
+-/
+def falseShadow (FalseContent : Cls Sentence) (falseBoundary : Sentence) :
+    Cls Sentence :=
+  shadow FalseContent falseBoundary
+
+/--
+Revised truth/falsehood shadow universe: remove the overlap from both truth and
+shadow falsehood.
+-/
+def truthShadowUniverse
+    (TrueSentence FalseContent : Cls Sentence)
+    (falseBoundary : Sentence) : Cls Sentence :=
+  shadowUniverseRevised TrueSentence (falseShadow FalseContent falseBoundary)
+
+/--
+If false-content contains only non-true sentences and the boundary of falsehood
+is true, then the boundary of falsehood is not in the false-content.
+-/
+theorem false_boundary_not_in_false_content
+    (TrueSentence FalseContent : Cls Sentence)
+    (falseBoundary : Sentence)
+    (hFalseContent_not_true : ∀ x, FalseContent x → ¬ TrueSentence x)
+    (hBoundary_true : TrueSentence falseBoundary)
+    : ¬ FalseContent falseBoundary := by
+  exact boundary_not_in_negative_content TrueSentence FalseContent
+    falseBoundary hFalseContent_not_true hBoundary_true
+
+/--
+The shadow false side is not equal to false-content alone.
+-/
+theorem false_shadow_not_equal_false_content
+    (TrueSentence FalseContent : Cls Sentence)
+    (falseBoundary : Sentence)
+    (hFalseContent_not_true : ∀ x, FalseContent x → ¬ TrueSentence x)
+    (hBoundary_true : TrueSentence falseBoundary)
+    : ¬ pointwiseEqual (falseShadow FalseContent falseBoundary) FalseContent := by
+  exact shadow_not_equal_content TrueSentence FalseContent falseBoundary
+    hFalseContent_not_true hBoundary_true
+
+/--
+Truth overlaps the shadow false side at the true boundary of falsehood.
+-/
+theorem truth_overlaps_false_shadow_at_boundary
+    (TrueSentence FalseContent : Cls Sentence)
+    (falseBoundary : Sentence)
+    (hBoundary_true : TrueSentence falseBoundary)
+    : inter TrueSentence (falseShadow FalseContent falseBoundary) falseBoundary := by
+  exact positive_overlaps_shadow_at_boundary TrueSentence FalseContent
+    falseBoundary hBoundary_true
+
+/--
+Truth application: the shadow false side cannot be extensionally equal to the
+external false side, because it contains a true boundary.
+-/
+theorem false_shadow_not_external_false
+    (TrueSentence FalseContent : Cls Sentence)
+    (falseBoundary : Sentence)
+    (hBoundary_true : TrueSentence falseBoundary)
+    : ¬ pointwiseEqual
+        (falseShadow FalseContent falseBoundary)
+        (compl TrueSentence) := by
+  intro hEq
+  have hBoundaryInShadow :
+      falseShadow FalseContent falseBoundary falseBoundary :=
+    boundary_in_shadow FalseContent falseBoundary
+  have hBoundaryFalse : compl TrueSentence falseBoundary :=
+    (hEq falseBoundary).mp hBoundaryInShadow
+  exact hBoundaryFalse hBoundary_true
+
+/--
+The revised truth/falsehood shadow universe is a proper subset of the external
+truth/falsehood partition when false-content is contained in falsehood and the
+boundary of falsehood is true.
+-/
+theorem truth_shadow_universe_proper_subset
+    (TrueSentence FalseContent : Cls Sentence)
+    (falseBoundary : Sentence)
+    (hFalseContent_sub_false : subset FalseContent (compl TrueSentence))
+    (hBoundary_true : TrueSentence falseBoundary)
+    : properSubset
+        (truthShadowUniverse TrueSentence FalseContent falseBoundary)
+        (union TrueSentence (compl TrueSentence)) := by
+  exact theorem2_shadowUniverse_from_inherited_boundary
+    TrueSentence FalseContent falseBoundary
+    hFalseContent_sub_false hBoundary_true
+
+/--
+Therefore the revised truth/falsehood shadow universe is not exhaustive.
+-/
+theorem truth_shadow_universe_not_exhaustive
+    (TrueSentence FalseContent : Cls Sentence)
+    (falseBoundary : Sentence)
+    (hFalseContent_sub_false : subset FalseContent (compl TrueSentence))
+    (hBoundary_true : TrueSentence falseBoundary)
+    : ¬ pointwiseEqual
+        (truthShadowUniverse TrueSentence FalseContent falseBoundary)
+        (union TrueSentence (compl TrueSentence)) := by
+  intro hEq
+  have hProper : properSubset
+      (truthShadowUniverse TrueSentence FalseContent falseBoundary)
+      (union TrueSentence (compl TrueSentence)) :=
+    truth_shadow_universe_proper_subset TrueSentence FalseContent
+      falseBoundary hFalseContent_sub_false hBoundary_true
+  rcases hProper with ⟨_, hMissing⟩
+  rcases hMissing with ⟨x, hxOriginal, hxNotShadow⟩
+  exact hxNotShadow ((hEq x).mpr hxOriginal)
+
+end TruthApplication
+
+end ShadowTheorem
